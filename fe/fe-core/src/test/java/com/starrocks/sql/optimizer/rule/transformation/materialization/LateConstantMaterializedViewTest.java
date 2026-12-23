@@ -83,6 +83,10 @@ public class LateConstantMaterializedViewTest extends MVTestBase {
             assertMv(plan);
             PlanTestBase.assertNotContains(plan, "if(", ":AGGREGATE", ":SORT", ":TOP-N");
 
+            plan = getFragmentPlan("SELECT SUM(a.payload) OVER(ORDER BY " + CONDITIONAL + ")" + FROM);
+            assertMv(plan);
+            PlanTestBase.assertNotContains(plan, "if(", ":SORT");
+            PlanTestBase.assertContains(plan, "window: ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING");
         } finally {
             connectContext.setSessionVariable(previous);
         }

@@ -1,0 +1,89 @@
+-- name: test_late_constant_optimization
+CREATE DATABASE db_late_constant_${uuid0};
+USE db_late_constant_${uuid0};
+CREATE TABLE t (id INT NOT NULL, x INT NULL, y INT NOT NULL, k INT NULL) DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 3 PROPERTIES ("replication_num"="1");
+INSERT INTO t VALUES (1,10,1,NULL), (2,NULL,1,2), (3,30,2,NULL), (4,40,2,4), (5,50,3,5);
+SET enable_constant_execute_in_fe = false;
+SET pipeline_dop = 4;
+SELECT id, 'fixed' AS p FROM t ORDER BY 1 LIMIT 3;
+-- result:
+1	fixed
+2	fixed
+3	fixed
+-- !result
+SELECT 'fixed' AS p, id FROM t ORDER BY 2 LIMIT 3;
+-- result:
+fixed	1
+fixed	2
+fixed	3
+-- !result
+SELECT COUNT(*) FROM (SELECT id FROM t ORDER BY NULL + 1 LIMIT 2 OFFSET 1) s;
+-- result:
+2
+-- !result
+SELECT id, COALESCE(7,x), COALESCE(y,x), COALESCE(x,7,k) FROM t ORDER BY id;
+-- result:
+1	7	1	10
+2	7	1	7
+3	7	2	30
+4	7	2	40
+5	7	3	50
+-- !result
+SELECT a.id, COALESCE(b.y,-1) FROM t a LEFT JOIN t b ON a.id=b.id AND b.id=999 WHERE a.id<=2 ORDER BY a.id;
+-- result:
+1	-1
+2	-1
+-- !result
+SELECT ARRAY_AGG(x ORDER BY CASE WHEN y=1 THEN 7 ELSE 7 END,id), GROUP_CONCAT(CAST(x AS VARCHAR) ORDER BY CASE WHEN y=1 THEN 7 ELSE 7 END,id SEPARATOR '|') FROM t;
+-- result:
+[10,null,30,40,50]	10|30|40|50
+-- !result
+SELECT id, SUM(x) OVER(PARTITION BY 'all'), SUM(x) OVER(ORDER BY 1) FROM t ORDER BY id;
+-- result:
+1	130	130
+2	130	130
+3	130	130
+4	130	130
+5	130	130
+-- !result
+SELECT id, SUM(x) OVER(PARTITION BY y,'all' ORDER BY NULL) FROM t ORDER BY id;
+-- result:
+1	10
+2	10
+3	70
+4	70
+5	50
+-- !result
+SELECT id, COUNT(*) OVER(ORDER BY 1 RANGE BETWEEN 1 FOLLOWING AND 2 FOLLOWING), SUM(x) OVER(ORDER BY 1 RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t ORDER BY id;
+-- result:
+1	0	130
+2	0	130
+3	0	130
+4	0	130
+5	0	130
+-- !result
+SELECT id, SUM(x) OVER(ORDER BY 1 ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM t ORDER BY id;
+-- result:
+1	130
+2	130
+3	130
+4	130
+5	130
+-- !result
+SELECT MIN(rn), MAX(rn), COUNT(DISTINCT rn) FROM (SELECT ROW_NUMBER() OVER(ORDER BY 1) rn FROM t) s;
+-- result:
+1	5	5
+-- !result
+SELECT MIN(r), MAX(r) FROM (SELECT RANK() OVER(ORDER BY 1) r FROM t) s;
+-- result:
+1	1
+-- !result
+SELECT COUNT(*) FROM (SELECT SUM(x) OVER(PARTITION BY 'all') FROM t WHERE FALSE) s;
+-- result:
+0
+-- !result
+
+CLEANUP {
+DROP TABLE IF EXISTS default_catalog.db_late_constant_${uuid0}.t FORCE;
+DROP DATABASE IF EXISTS default_catalog.db_late_constant_${uuid0} FORCE;
+} END CLEANUP

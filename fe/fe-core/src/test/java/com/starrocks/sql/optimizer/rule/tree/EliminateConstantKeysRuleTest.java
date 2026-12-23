@@ -15,9 +15,11 @@
 package com.starrocks.sql.optimizer.rule.tree;
 
 import com.starrocks.catalog.AggregateFunction;
+import com.starrocks.catalog.Function;
 import com.starrocks.catalog.FunctionName;
 import com.starrocks.sql.analyzer.FunctionAnalyzer;
 import com.starrocks.sql.ast.JoinOperator;
+import com.starrocks.sql.ast.expression.BinaryType;
 import com.starrocks.sql.optimizer.OptExpression;
 import com.starrocks.sql.optimizer.base.Ordering;
 import com.starrocks.sql.optimizer.operator.AggType;
@@ -29,11 +31,13 @@ import com.starrocks.sql.optimizer.operator.logical.LogicalLimitOperator;
 import com.starrocks.sql.optimizer.operator.logical.LogicalProjectOperator;
 import com.starrocks.sql.optimizer.operator.logical.LogicalTopNOperator;
 import com.starrocks.sql.optimizer.operator.logical.LogicalValuesOperator;
+import com.starrocks.sql.optimizer.operator.scalar.BinaryPredicateOperator;
 import com.starrocks.sql.optimizer.operator.scalar.CallOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ColumnRefOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ConstantOperator;
 import com.starrocks.thrift.TFunctionBinaryType;
 import com.starrocks.type.ArrayType;
+import com.starrocks.type.BooleanType;
 import com.starrocks.type.IntegerType;
 import com.starrocks.type.StructType;
 import com.starrocks.type.Type;
@@ -156,5 +160,34 @@ public class EliminateConstantKeysRuleTest {
         assertEquals(2, ((StructType) binding.getIntermediateType()).getFields().size());
         assertEquals(3, function.getArgs().length);
         assertEquals(directions, function.getIsAscOrder());
+    }
+
+    @Test
+    public void testAggregateOrderingKeepsNullExtendedKey() {
+        ColumnRefOperator right = new ColumnRefOperator(4, IntegerType.INT, "right", false);
+        OptExpression join = OptExpression.create(new LogicalJoinOperator(JoinOperator.LEFT_OUTER_JOIN,
+                new BinaryPredicateOperator(BinaryType.EQ, value, right)), input(),
+                OptExpression.create(new LogicalValuesOperator(List.of(right),
+                        List.of(List.of(ConstantOperator.createInt(1))))));
+        Function ifnull = new Function(new FunctionName("ifnull"),
+                new Type[] {IntegerType.INT, IntegerType.INT}, IntegerType.INT, false);
+        BinaryPredicateOperator key = new BinaryPredicateOperator(BinaryType.EQ_FOR_NULL,
+                new CallOperator("ifnull", IntegerType.INT, List.of(right, ConstantOperator.createInt(7)), ifnull),
+                new CallOperator("ifnull", IntegerType.INT, List.of(right, ConstantOperator.createInt(8)), ifnull));
+        // The key is TRUE for a match and FALSE for an unmatched row, even though right was declared NOT NULL.
+        AggregateFunction function = new AggregateFunction(new FunctionName("array_agg"),
+                List.of(IntegerType.INT, BooleanType.BOOLEAN), new ArrayType(IntegerType.INT),
+                FunctionAnalyzer.getArrayAggGroupConcatIntermediateType("array_agg",
+                        new Type[] {IntegerType.INT, BooleanType.BOOLEAN}, List.of(true)).second, false);
+        function.setBinaryType(TFunctionBinaryType.BUILTIN);
+        function.setIsAscOrder(List.of(true));
+        function.setNullsFirst(List.of(true));
+        CallOperator call = new CallOperator("array_agg", function.getReturnType(), List.of(value, key), function);
+        ColumnRefOperator array = new ColumnRefOperator(5, function.getReturnType(), "array", true);
+        LogicalAggregationOperator aggregation = new LogicalAggregationOperator(AggType.GLOBAL, List.of(), Map.of(array, call));
+        LogicalAggregationOperator result = new EliminateConstantKeysRule().rewrite(
+                OptExpression.create(aggregation, join), null).getOp().cast();
+        assertEquals(List.of(value, key), result.getAggregations().get(array).getChildren());
+        assertEquals(List.of(true), ((AggregateFunction) result.getAggregations().get(array).getFunction()).getIsAscOrder());
     }
 }

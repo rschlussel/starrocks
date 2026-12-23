@@ -15,8 +15,10 @@
 package com.starrocks.sql.plan;
 
 import com.starrocks.catalog.AggregateFunction;
+import com.starrocks.sql.ast.expression.AnalyticWindow;
 import com.starrocks.sql.optimizer.Utils;
 import com.starrocks.sql.optimizer.operator.physical.PhysicalHashAggregateOperator;
+import com.starrocks.sql.optimizer.operator.physical.PhysicalWindowOperator;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -84,6 +86,78 @@ public class LateConstantOptimizationTest extends PlanTestBase {
                     AggregateFunction function = (AggregateFunction) call.getFunction();
                     assertEquals(List.of(), function.getIsAscOrder());
                     assertEquals(expression.startsWith("array") ? 1 : 2, function.getArgs().length);
+                });
+            }
+        }
+    }
+
+    @Test
+    public void testLiteralAndFoldedWindowKeysPreservePeerFrames() throws Exception {
+        for (String clause : List.of("partition by 'all'", "order by 1",
+                "order by case when v2 > 0 then 1 else 1 end")) {
+            List<PhysicalWindowOperator> windows = new ArrayList<>();
+            Utils.extractOperator(getExecPlan("select sum(v1) over(" + clause + ") from t0").getPhysicalPlan(),
+                    windows, op -> op instanceof PhysicalWindowOperator);
+            assertTrue(!windows.isEmpty());
+            windows.forEach(window -> {
+                assertEquals(List.of(), window.getPartitionExpressions());
+                assertEquals(List.of(), window.getOrderByElements());
+                assertEquals(List.of(), window.getEnforceOrderBy());
+                if (clause.startsWith("order")) {
+                    assertEquals(AnalyticWindow.Type.ROWS, window.getAnalyticWindow().getType());
+                    assertEquals("UNBOUNDED FOLLOWING",
+                            window.getAnalyticWindow().getRightBoundary().getBoundaryType().toString());
+                }
+            });
+        }
+    }
+
+    @Test
+    public void testWindowRangeOffsetsRetainOrderColumnWithoutSort() throws Exception {
+        String sql = "select sum(v1) over(order by 1 range between 1 following and 2 following) from t0";
+        List<PhysicalWindowOperator> windows = new ArrayList<>();
+        Utils.extractOperator(getExecPlan(sql).getPhysicalPlan(), windows, op -> op instanceof PhysicalWindowOperator);
+        assertTrue(!windows.isEmpty());
+        windows.forEach(window -> {
+            assertEquals(AnalyticWindow.Type.RANGE, window.getAnalyticWindow().getType());
+            assertEquals(1, window.getOrderByElements().size());
+            assertEquals(List.of(), window.getEnforceOrderBy());
+        });
+        assertNotContains(getFragmentPlan(sql), ":SORT");
+    }
+
+    @Test
+    public void testCoalesceConstantsAndOuterJoinNullability() throws Exception {
+        assertNotContains(getFragmentPlan("select coalesce(7, v1), coalesce(v1, 7, v2) from t0"), "coalesce(7");
+        assertNotContains(getFragmentPlan("select coalesce(v1, v2), ifnull(v1, v2) from t0_not_null"),
+                "coalesce(", "ifnull(");
+        String plan = getFragmentPlan("select coalesce(b.v1, 7) from t0 a left join t0_not_null b on a.v1=b.v1");
+        assertContains(plan, "coalesce(");
+    }
+
+    @Test
+    public void testUnionWithDifferentNullabilityKeepsFallbacks() throws Exception {
+        for (String filter : List.of("", " where v1 is not null")) {
+            String sql = "select coalesce(x, 7), ifnull(x, 7) from " +
+                    "(select v1 x from t0_not_null union all select v1 from t0" + filter + ") u";
+            assertContains(getFragmentPlan(sql), "coalesce(", "ifnull(");
+        }
+    }
+
+    @Test
+    public void testRankingFunctionsUseFullPeerGroupForFoldedOrder() throws Exception {
+        for (String name : List.of("rank", "dense_rank", "cume_dist", "percent_rank")) {
+            for (String clause : List.of("order by 1", "partition by v2 order by concat('con', 'stant')",
+                    "order by case when v2 > 0 then 7 else 7 end")) {
+                List<PhysicalWindowOperator> windows = new ArrayList<>();
+                Utils.extractOperator(getExecPlan("select " + name + "() over(" + clause + ") from t0")
+                        .getPhysicalPlan(), windows, op -> op instanceof PhysicalWindowOperator);
+                assertTrue(!windows.isEmpty());
+                windows.forEach(window -> {
+                    assertEquals(List.of(), window.getOrderByElements());
+                    assertEquals(AnalyticWindow.Type.ROWS, window.getAnalyticWindow().getType());
+                    assertEquals("UNBOUNDED FOLLOWING",
+                            window.getAnalyticWindow().getRightBoundary().getBoundaryType().toString());
                 });
             }
         }

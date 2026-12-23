@@ -1,0 +1,55 @@
+-- name: test_constant_ranking_functions
+CREATE DATABASE db_constant_rank_${uuid0};
+USE db_constant_rank_${uuid0};
+CREATE TABLE t (id INT NOT NULL, k INT NOT NULL) DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 3 PROPERTIES ("replication_num"="1");
+INSERT INTO t VALUES (1,1),(2,1),(3,1),(4,2),(5,3),(6,3);
+SET enable_constant_execute_in_fe = false;
+SET pipeline_dop = 4;
+SELECT id, RANK() OVER(ORDER BY 1), DENSE_RANK() OVER(ORDER BY 1), CAST(CUME_DIST() OVER(ORDER BY 1) AS BIGINT), CAST(PERCENT_RANK() OVER(ORDER BY 1) AS BIGINT) FROM t ORDER BY id;
+-- result:
+1	1	1	1	0
+2	1	1	1	0
+3	1	1	1	0
+4	1	1	1	0
+5	1	1	1	0
+6	1	1	1	0
+-- !result
+SELECT id, RANK() OVER(PARTITION BY k ORDER BY CONCAT('con','stant')), DENSE_RANK() OVER(PARTITION BY k ORDER BY CONCAT('con','stant')), CAST(CUME_DIST() OVER(PARTITION BY k ORDER BY CONCAT('con','stant')) AS BIGINT), CAST(PERCENT_RANK() OVER(PARTITION BY k ORDER BY CONCAT('con','stant')) AS BIGINT) FROM t ORDER BY id;
+-- result:
+1	1	1	1	0
+2	1	1	1	0
+3	1	1	1	0
+4	1	1	1	0
+5	1	1	1	0
+6	1	1	1	0
+-- !result
+SELECT COUNT(*), MIN(c), MAX(c), MIN(p), MAX(p) FROM (SELECT CAST(CUME_DIST() OVER(ORDER BY CASE WHEN id > 0 THEN 7 ELSE 7 END) AS BIGINT) c, CAST(PERCENT_RANK() OVER(ORDER BY CASE WHEN id > 0 THEN 7 ELSE 7 END) AS BIGINT) p FROM t) s;
+-- result:
+6	1	1	0	0
+-- !result
+SELECT CAST(CUME_DIST() OVER(ORDER BY 1) AS BIGINT), CAST(PERCENT_RANK() OVER(ORDER BY 1) AS BIGINT) FROM t WHERE id = 4;
+-- result:
+1	0
+-- !result
+CREATE TABLE big_t LIKE t;
+INSERT INTO big_t SELECT generate_series, CASE WHEN generate_series <= 1500 THEN 1 WHEN generate_series = 1501 THEN 2 ELSE 3 END FROM TABLE(generate_series(1,2701));
+SELECT COUNT(*), MIN(c), MAX(c), MIN(p), MAX(p) FROM (SELECT CAST(CUME_DIST() OVER(PARTITION BY k ORDER BY 1) AS BIGINT) c, CAST(PERCENT_RANK() OVER(PARTITION BY k ORDER BY 1) AS BIGINT) p FROM big_t) s;
+-- result:
+2701	1	1	0	0
+-- !result
+SELECT CAST(IFNULL(SUM(c),-1) AS BIGINT) FROM (SELECT CUME_DIST() OVER(PARTITION BY k ORDER BY 1) c FROM big_t WHERE id < 0) s;
+-- result:
+-1
+-- !result
+SELECT COUNT(*), MIN(r), MAX(r), MIN(d), MAX(d) FROM (SELECT RANK() OVER() r, DENSE_RANK() OVER() d FROM t) s;
+-- result:
+6	1	1	1	1
+-- !result
+SELECT MIN(c), MAX(c) FROM (SELECT CAST(CUME_DIST() OVER(PARTITION BY 'all' ORDER BY 1) AS BIGINT) c FROM t) s;
+-- result:
+1	1
+-- !result
+
+CLEANUP {
+DROP DATABASE IF EXISTS default_catalog.db_constant_rank_${uuid0} FORCE;
+} END CLEANUP

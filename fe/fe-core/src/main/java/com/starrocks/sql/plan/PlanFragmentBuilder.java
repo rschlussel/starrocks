@@ -240,6 +240,7 @@ import com.starrocks.sql.optimizer.rule.tree.prunesubfield.SubfieldAccessPathNor
 import com.starrocks.sql.optimizer.rule.tree.prunesubfield.SubfieldExpressionCollector;
 import com.starrocks.sql.optimizer.statistics.Statistics;
 import com.starrocks.sql.optimizer.transformer.MatchGinProperties;
+import com.starrocks.sql.optimizer.validate.WindowKeyValidator;
 import com.starrocks.thrift.TBrokerFileStatus;
 import com.starrocks.thrift.TExpr;
 import com.starrocks.thrift.TFileScanType;
@@ -4043,6 +4044,7 @@ public class PlanFragmentBuilder {
                     e.isAscending(), e.isNullsFirst())).collect(Collectors.toList());
 
             AnalyticWindow analyticWindow = node.getAnalyticWindow();
+            WindowKeyValidator.validate(partitionExprs, orderByElements, analyticWindow);
             if (needBindRangeBoundaryExprsToPhysicalOrderBy(analyticWindow)) {
                 analyticWindow = bindRangeBoundaryExprsToPhysicalOrderBy(analyticWindow, orderByElements);
             }

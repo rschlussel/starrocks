@@ -1250,6 +1250,9 @@ Status Analytor::_streaming_process_for_sliding_frame(RuntimeState* state) {
 
 void Analytor::_materializing_process_for_unbounded_frame(RuntimeState* state) {
     if (_current_row_position == _partition.start) {
+        if (_should_set_partition_size) {
+            _set_partition_size_for_function();
+        }
         // Update agg state in batch manner.
         _update_window_batch(_partition.start, _partition.end, _partition.start, _partition.end);
     }

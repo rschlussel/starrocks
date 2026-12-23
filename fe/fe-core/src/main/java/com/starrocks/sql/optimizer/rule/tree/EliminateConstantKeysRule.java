@@ -132,6 +132,14 @@ public class EliminateConstantKeysRule implements TreeRewriteRule {
         List<OptExpression> inputs = expression.getInputs();
         Map<ColumnRefOperator, ScalarOperator> constants = childFacts.isEmpty() ? Map.of() : childFacts.get(0).constants();
         Operator op = expression.getOp();
+        if (op instanceof LogicalWindowOperator && enabled(context, RuleType.TF_NORMALIZE_CONSTANT_WINDOW_KEYS)) {
+            OptExpression normalized = NormalizeConstantWindowKeysRule.normalize(expression, constants);
+            if (normalized != expression) {
+                changed = true;
+                expression = normalized;
+                op = normalized.getOp();
+            }
+        }
         if (enabled(context, RuleType.TF_CAST_TO_EMPTY) && op.getPredicate() != null &&
                 op.getPredicate().isConstantNullOrFalse()) {
             changed = true;

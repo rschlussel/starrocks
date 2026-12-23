@@ -86,7 +86,125 @@ int64_t fill_input_chunk_positions(Analytor* analytor, int64_t chunk_size) {
     return removable_chunk_num * chunk_size;
 }
 
+void assert_full_partition_ranking(const std::vector<int32_t>& keys, size_t chunk_rows) {
+    ObjectPool pool;
+    RuntimeState state(TUniqueId(), TQueryOptions(), TQueryGlobals(), nullptr);
+    state.init_instance_mem_tracker();
+    TDescriptorTableBuilder descriptors;
+    TTupleDescriptorBuilder input_tuple;
+    input_tuple.add_slot(TSlotDescriptorBuilder().type(TYPE_INT).nullable(false).build());
+    input_tuple.build(&descriptors);
+    TTupleDescriptorBuilder output_tuple;
+    for (auto type : {TYPE_BIGINT, TYPE_BIGINT, TYPE_DOUBLE, TYPE_DOUBLE}) {
+        output_tuple.add_slot(TSlotDescriptorBuilder().type(type).nullable(false).build());
+    }
+    output_tuple.build(&descriptors);
+    DescriptorTbl* desc_tbl = nullptr;
+    ASSERT_OK(DescriptorTbl::create(&state, &pool, descriptors.desc_tbl(), &desc_tbl, config::vector_chunk_size));
+    state.set_desc_tbl(desc_tbl);
+    const auto* in_tuple = desc_tbl->get_tuple_descriptor(0);
+    const auto* out_tuple = desc_tbl->get_tuple_descriptor(1);
+    const SlotId key_slot = in_tuple->slots()[0]->id();
+
+    TExprNode key;
+    key.__set_node_type(TExprNodeType::SLOT_REF);
+    key.__set_type(TypeDescriptor(TYPE_INT).to_thrift());
+    key.__set_num_children(0);
+    key.__set_is_nullable(false);
+    TSlotRef slot;
+    slot.__set_tuple_id(0);
+    slot.__set_slot_id(key_slot);
+    key.__set_slot_ref(slot);
+    TExpr partition;
+    partition.nodes = {key};
+
+    std::vector<TExpr> calls;
+    for (const auto& name : std::vector<std::string>{"rank", "dense_rank", "cume_dist", "percent_rank"}) {
+        auto type = TypeDescriptor(name == "rank" || name == "dense_rank" ? TYPE_BIGINT : TYPE_DOUBLE).to_thrift();
+        TFunctionName function_name;
+        function_name.__set_function_name(name);
+        TFunction function;
+        function.__set_name(function_name);
+        function.__set_binary_type(TFunctionBinaryType::BUILTIN);
+        function.__set_arg_types(std::vector<TTypeDesc>{});
+        function.__set_ret_type(type);
+        TExprNode agg;
+        agg.__set_node_type(TExprNodeType::AGG_EXPR);
+        agg.__set_type(type);
+        agg.__set_num_children(0);
+        agg.__set_is_nullable(false);
+        agg.__set_has_nullable_child(false);
+        agg.__set_fn(function);
+        TAggregateExpr aggregate;
+        aggregate.__set_is_merge_agg(false);
+        agg.__set_agg_expr(aggregate);
+        TExpr call;
+        call.nodes = {agg};
+        calls.emplace_back(std::move(call));
+    }
+    // This is the execution shape produced when all ORDER BY keys become constant: no order columns,
+    // with ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING.
+    TAnalyticWindow window;
+    window.__set_type(TAnalyticWindowType::ROWS);
+    TAnalyticNode node;
+    node.__set_window(window);
+    node.__set_buffered_tuple_id(0);
+    node.__set_analytic_functions(calls);
+    node.__set_partition_exprs(std::vector<TExpr>{partition});
+    node.__set_order_by_exprs(std::vector<TExpr>{});
+    TPlanNode plan;
+    plan.__set_node_id(0);
+    plan.__set_node_type(TPlanNodeType::ANALYTIC_EVAL_NODE);
+    plan.__set_limit(-1);
+    plan.__set_analytic_node(node);
+    RuntimeProfile profile("FullPartitionRankingTest");
+    Analytor analytor(plan, out_tuple, false);
+    ASSERT_OK(analytor.prepare(&state, &pool, &profile));
+    ASSERT_EQ(profile.get_info_string("ProcessMode"), std::optional<std::string>("Materializing/Cumulative"));
+    ASSERT_OK(analytor.open(&state));
+    size_t result_rows = 0;
+    auto drain = [&]() {
+        while (ChunkPtr output = analytor.poll_chunk_buffer()) {
+            for (size_t row = 0; row < output->num_rows(); ++row) {
+                ASSERT_EQ(output->get_column_by_slot_id(out_tuple->slots()[0]->id())->get(row).get_int64(), 1);
+                ASSERT_EQ(output->get_column_by_slot_id(out_tuple->slots()[1]->id())->get(row).get_int64(), 1);
+                ASSERT_DOUBLE_EQ(output->get_column_by_slot_id(out_tuple->slots()[2]->id())->get(row).get_double(), 1.0);
+                ASSERT_DOUBLE_EQ(output->get_column_by_slot_id(out_tuple->slots()[3]->id())->get(row).get_double(), 0.0);
+            }
+            result_rows += output->num_rows();
+        }
+    };
+    for (size_t begin = 0; begin < keys.size(); begin += chunk_rows) {
+        auto partitions = Int32Column::create();
+        const size_t end = std::min(keys.size(), begin + chunk_rows);
+        for (size_t row = begin; row < end; ++row) {
+            partitions->append_datum(Datum(keys[row]));
+        }
+        auto chunk = std::make_shared<Chunk>();
+        chunk->append_column(partitions, key_slot);
+        ASSERT_OK(analytor.process(&state, chunk));
+        drain();
+    }
+    ASSERT_OK(analytor.finish_process(&state));
+    drain();
+    ASSERT_EQ(result_rows, keys.size());
+    analytor.close(&state);
+}
+
 } // namespace
+
+TEST_F(AnalytorTest, FullPartitionRankingInitializesSizeForEveryPartition) {
+    for (size_t chunk_rows : {1, 7, 1024}) {
+        assert_full_partition_ranking({}, chunk_rows);
+        assert_full_partition_ranking({1}, chunk_rows);
+        assert_full_partition_ranking({1, 1, 1, 2, 3, 3}, chunk_rows);
+        assert_full_partition_ranking(std::vector<int32_t>(2053, 1), chunk_rows);
+        std::vector<int32_t> keys(1500, 1);
+        keys.push_back(2);
+        keys.insert(keys.end(), 1200, 3);
+        assert_full_partition_ranking(keys, chunk_rows);
+    }
+}
 
 // NOLINTNEXTLINE
 TEST_F(AnalytorTest, find_peer_group_end) {

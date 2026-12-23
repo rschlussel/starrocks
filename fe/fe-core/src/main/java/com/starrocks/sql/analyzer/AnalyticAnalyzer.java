@@ -47,20 +47,12 @@ import static com.starrocks.catalog.FunctionSet.STATISTIC_FUNCTIONS;
 public class AnalyticAnalyzer {
     public static void verifyAnalyticExpression(AnalyticExpr analyticExpr) {
         for (Expr e : analyticExpr.getPartitionExprs()) {
-            if (e.isConstant()) {
-                throw new SemanticException("Expressions in the PARTITION BY clause must not be constant: "
-                        + ExprToSql.toSql(e) + " (in " + ExprToSql.toSql(analyticExpr) + ")", e.getPos());
-            }
             if (!e.getType().canPartitionBy()) {
                 throw new SemanticException(e.getType().toSql() + " type can't as partition by column", e.getPos());
             }
         }
 
         for (OrderByElement e : analyticExpr.getOrderByElements()) {
-            if (e.getExpr().isConstant()) {
-                throw new SemanticException("Expressions in the ORDER BY clause must not be constant: "
-                        + ExprToSql.toSql(e.getExpr()) + " (in " + ExprToSql.toSql(analyticExpr) + ")", e.getPos());
-            }
             if (!e.getExpr().getType().canOrderBy()) {
                 throw new SemanticException(e.getExpr().getType().toString() + " type can't as order by column", e.getPos());
             }

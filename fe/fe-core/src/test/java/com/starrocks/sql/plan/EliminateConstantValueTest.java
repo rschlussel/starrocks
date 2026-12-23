@@ -212,26 +212,9 @@ public class EliminateConstantValueTest extends PlanTestBase {
                     " LEFT JOIN this_tbl t ON b.station = t.station\n" +
                     " WHERE t.station IS NULL";
             String plan = getFragmentPlan(sql);
-            assertContains(plan, "  7:Project\n" +
-                    "  |  <slot 5> : 5: station\n" +
-                    "  |  <slot 8> : CASE WHEN 5: station = 'ST000' THEN 'ST000' ELSE NULL END\n" +
-                    "  |  \n" +
-                    "  6:SELECT\n" +
-                    "  |  predicates: 6: row_number() = 1\n" +
-                    "  |  \n" +
-                    "  5:ANALYTIC\n" +
-                    "  |  functions: [, row_number(), ]\n" +
-                    "  |  partition by: 5: station\n" +
-                    "  |  order by: 5: station ASC\n" +
-                    "  |  window: ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n" +
-                    "  |  \n" +
-                    "  4:SORT\n" +
-                    "  |  order by: <slot 5> 5: station ASC\n" +
-                    "  |  analytic partition by: 5: station\n" +
-                    "  |  offset: 0\n" +
-                    "  |  \n" +
-                    "  3:SELECT\n" +
-                    "  |  predicates: if(5: station = 'ST000', 'ST000', NULL) IS NULL");
+            assertContains(plan, "<slot 5> : 'ST001'", "<slot 8> : NULL", "predicates: 6: row_number() = 1",
+                    "window: ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW");
+            assertNotContains(plan, ":SORT", "partition by:", "order by:");
         }
     }
 

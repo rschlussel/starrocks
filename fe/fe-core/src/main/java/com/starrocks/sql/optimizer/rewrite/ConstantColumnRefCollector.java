@@ -24,11 +24,14 @@ import com.starrocks.sql.optimizer.operator.logical.LogicalProjectOperator;
 import com.starrocks.sql.optimizer.operator.logical.LogicalScanOperator;
 import com.starrocks.sql.optimizer.operator.logical.LogicalSetOperator;
 import com.starrocks.sql.optimizer.operator.logical.LogicalValuesOperator;
+import com.starrocks.sql.optimizer.operator.logical.LogicalWindowOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ArrayOperator;
 import com.starrocks.sql.optimizer.operator.scalar.CallOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ColumnRefOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ConstantOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ScalarOperator;
+import com.starrocks.sql.optimizer.rewrite.scalar.ScalarOperatorRewriteRule;
+import com.starrocks.sql.optimizer.rewrite.scalar.SimplifiedPredicateRule;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -47,6 +50,10 @@ public final class ConstantColumnRefCollector {
         }
     }
 
+    private static final List<ScalarOperatorRewriteRule> NULLABLE_INPUT_RULES = ScalarOperatorRewriter.DEFAULT_REWRITE_RULES
+            .stream().map(rule -> rule instanceof SimplifiedPredicateRule ? new SimplifiedPredicateRule(false) : rule).toList();
+    private static final List<ScalarOperatorRewriteRule> NON_NULL_INPUT_RULES = ScalarOperatorRewriter.DEFAULT_REWRITE_RULES
+            .stream().map(rule -> rule instanceof SimplifiedPredicateRule ? new SimplifiedPredicateRule(true) : rule).toList();
     private ConstantColumnRefCollector() {
     }
 
@@ -202,7 +209,7 @@ public final class ConstantColumnRefCollector {
         }
         ScalarOperator result = new ReplaceColumnRefRewriter(constants).rewrite(scalar.clone());
         return new ScalarOperatorRewriter().rewrite(result,
-                ScalarOperatorRewriter.DEFAULT_REWRITE_RULES);
+                useColumnNullability ? NON_NULL_INPUT_RULES : NULLABLE_INPUT_RULES);
     }
 
     public static boolean mayGenerateNulls(OptExpression expression) {
@@ -228,6 +235,11 @@ public final class ConstantColumnRefCollector {
         }
         if (op.getProjection() != null && op.getProjection().getCommonSubOperatorMap().entrySet().stream()
                 .anyMatch(entry -> !entry.getKey().isNullable() && entry.getValue().isNullable())) {
+            return true;
+        }
+        Map<ColumnRefOperator, CallOperator> calls = op instanceof LogicalAggregationOperator aggregation ?
+                aggregation.getAggregations() : op instanceof LogicalWindowOperator window ? window.getWindowCall() : Map.of();
+        if (calls.entrySet().stream().anyMatch(entry -> !entry.getKey().isNullable() && entry.getValue().isNullable())) {
             return true;
         }
         if (op instanceof LogicalSetOperator set) {

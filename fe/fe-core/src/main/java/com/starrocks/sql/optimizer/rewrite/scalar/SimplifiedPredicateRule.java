@@ -46,6 +46,7 @@ import com.starrocks.type.VarcharType;
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.lang.text.StrTokenizer;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +55,16 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 public class SimplifiedPredicateRule extends BottomUpScalarOperatorRewriteRule {
+    private final boolean useColumnNullability;
+
+    public SimplifiedPredicateRule() {
+        // Callers without relational context must not assume a column stayed non-NULL across an outer join.
+        this(false);
+    }
+
+    public SimplifiedPredicateRule(boolean useColumnNullability) {
+        this.useColumnNullability = useColumnNullability;
+    }
     // The {add, sub} functions of each time unit. Only calls of the same unit are merged.
     private static final List<List<String>> TIME_FN_UNITS = ImmutableList.of(
             ImmutableList.of(FunctionSet.YEARS_ADD, FunctionSet.YEARS_SUB),
@@ -496,37 +507,43 @@ public class SimplifiedPredicateRule extends BottomUpScalarOperatorRewriteRule {
     }
 
     private ScalarOperator simplifiedCoalesce(CallOperator call) {
-        return simplifiedCoalesce(call, false);
+        return simplifiedCoalesce(call, false, useColumnNullability);
     }
 
     public static ScalarOperator simplifiedCoalesce(CallOperator call, boolean asFilter) {
-        ScalarOperator first = call.getChild(0);
+        return simplifiedCoalesce(call, asFilter, false);
+    }
 
-        // Find first not null arg.
-        int i = 1;
-        while (i < call.getChildren().size()) {
-            ScalarOperator child = call.getChild(i);
-            if (!ConstantOperator.NULL.equals(child)) {
+    private static ScalarOperator simplifiedCoalesce(CallOperator call, boolean asFilter, boolean useColumnNullability) {
+        if (call.getChildren().isEmpty()) {
+            return call;
+        }
+        List<ScalarOperator> arguments = new ArrayList<>();
+        for (ScalarOperator child : call.getChildren()) {
+            if (child.isConstantNull()) {
+                continue;
+            }
+            arguments.add(child);
+            if (child.isConstantRef() || useColumnNullability && !child.isNullable()) {
                 break;
             }
-            i++;
         }
-
-        // All args from 1 to end is null
-        // coalesce(x, null, null, ...) equals to x.
-        if (i >= call.getChildren().size()) {
-            return first;
+        if (arguments.isEmpty()) {
+            return ConstantOperator.createNull(call.getType());
         }
-
-        if (asFilter) {
-            // coalesce(x, false)/coalesce(x, null, ..., false) equals to x.
-            ScalarOperator notNull = call.getChild(i);
-            if (ConstantOperator.FALSE.equals(notNull)) {
-                return first;
-            }
+        if (arguments.size() == 1) {
+            return arguments.get(0);
         }
-
-        return call;
+        if (asFilter && arguments.size() == 2 && arguments.get(1).isConstantFalse()) {
+            return arguments.get(0);
+        }
+        if (arguments.equals(call.getChildren())) {
+            return call;
+        }
+        CallOperator result = (CallOperator) call.clone();
+        result.getChildren().clear();
+        result.getChildren().addAll(arguments);
+        return result;
     }
 
     // Reduce array_map whose lambda functions is trivial
@@ -539,9 +556,9 @@ public class SimplifiedPredicateRule extends BottomUpScalarOperatorRewriteRule {
         return call;
     }
 
-    private static ScalarOperator ifNull(CallOperator call) {
+    private ScalarOperator ifNull(CallOperator call) {
         if (!call.getChild(0).isConstantRef()) {
-            return call;
+            return useColumnNullability && !call.getChild(0).isNullable() ? call.getChild(0) : call;
         }
 
         return ((ConstantOperator) call.getChild(0)).isNull() ? call.getChild(1) : call.getChild(0);
