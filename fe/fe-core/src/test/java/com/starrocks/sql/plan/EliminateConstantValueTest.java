@@ -146,7 +146,7 @@ public class EliminateConstantValueTest extends PlanTestBase {
             PlanTestBase.assertContains(plan, "  1:Project\n" +
                     "  |  <slot 1> : 1: L_ORDERKEY\n" +
                     "  |  <slot 2> : 2: L_PARTKEY\n" +
-                    "  |  <slot 19> : CASE WHEN CAST(11: L_SHIPDATE AS DATETIME) = CAST('2000-01-01' AS DATETIME) " +
+                    "  |  <slot 19> : CASE WHEN 11: L_SHIPDATE = '2000-01-01' " +
                     "THEN '2000-01-01' ELSE NULL END\n" +
                     "  |  \n" +
                     "  0:OlapScanNode\n" +
@@ -162,14 +162,13 @@ public class EliminateConstantValueTest extends PlanTestBase {
             PlanTestBase.assertContains(plan, "  1:Project\n" +
                     "  |  <slot 1> : 1: L_ORDERKEY\n" +
                     "  |  <slot 2> : 2: L_PARTKEY\n" +
-                    "  |  <slot 19> : CASE WHEN 25: expr THEN '2000-01-01' ELSE NULL END\n" +
-                    "  |  <slot 20> : CASE WHEN 25: expr THEN 'key1' ELSE NULL END\n" +
+                    "  |  <slot 19> : CASE WHEN 24: expr THEN '2000-01-01' ELSE NULL END\n" +
+                    "  |  <slot 20> : CASE WHEN 24: expr THEN 'key1' ELSE NULL END\n" +
                     "  |  common expressions:\n" +
-                    "  |  <slot 21> : CAST(11: L_SHIPDATE AS DATETIME)\n" +
+                    "  |  <slot 21> : 11: L_SHIPDATE = '2000-01-01'\n" +
                     "  |  <slot 22> : CAST(2: L_PARTKEY AS VARCHAR(1048576))\n" +
-                    "  |  <slot 23> : 21: cast = CAST('2000-01-01' AS DATETIME)\n" +
-                    "  |  <slot 24> : 22: cast = 'key1'\n" +
-                    "  |  <slot 25> : (23: expr) AND (24: expr)\n" +
+                    "  |  <slot 23> : 22: cast = 'key1'\n" +
+                    "  |  <slot 24> : (21: expr) AND (23: expr)\n" +
                     "  |  \n" +
                     "  0:OlapScanNode\n" +
                     "     TABLE: lineitem_partition");
@@ -184,7 +183,7 @@ public class EliminateConstantValueTest extends PlanTestBase {
             assertContains(plan, "  1:Project\n" +
                     "  |  <slot 1> : 1: L_ORDERKEY\n" +
                     "  |  <slot 2> : 2: L_PARTKEY\n" +
-                    "  |  <slot 19> : CASE WHEN CAST(11: L_SHIPDATE AS DATETIME) = CAST('2000-01-01' AS DATETIME) " +
+                    "  |  <slot 19> : CASE WHEN 11: L_SHIPDATE = '2000-01-01' " +
                     "THEN '2000-01-01' ELSE NULL END\n" +
                     "  |  \n" +
                     "  0:OlapScanNode\n" +
@@ -275,7 +274,7 @@ public class EliminateConstantValueTest extends PlanTestBase {
                     "from (select '2000-01-01' as col) t2 right outer join lineitem_partition t1 on t1.L_SHIPDATE = t2.col";
             String plan = getFragmentPlan(sql);
             PlanTestBase.assertContains(plan, "  1:Project\n" +
-                    "  |  <slot 2> : CASE WHEN CAST(13: L_SHIPDATE AS DATETIME) = CAST('2000-01-01' AS DATETIME) " +
+                    "  |  <slot 2> : CASE WHEN 13: L_SHIPDATE = '2000-01-01' " +
                     "THEN '2000-01-01' ELSE NULL END\n" +
                     "  |  <slot 3> : 3: L_ORDERKEY\n" +
                     "  |  <slot 4> : 4: L_PARTKEY\n" +
@@ -292,7 +291,7 @@ public class EliminateConstantValueTest extends PlanTestBase {
                     "where t2.col IS NULL";
             String plan = getFragmentPlan(sql);
             assertContains(plan, "  1:Project\n" +
-                    "  |  <slot 2> : CASE WHEN CAST(13: L_SHIPDATE AS DATETIME) = CAST('2000-01-01' AS DATETIME) " +
+                    "  |  <slot 2> : CASE WHEN 13: L_SHIPDATE = '2000-01-01' " +
                     "THEN '2000-01-01' ELSE NULL END\n" +
                     "  |  <slot 3> : 3: L_ORDERKEY\n" +
                     "  |  <slot 4> : 4: L_PARTKEY\n" +
@@ -320,10 +319,10 @@ public class EliminateConstantValueTest extends PlanTestBase {
         String sql = "select * " +
                 "from (select '2000-01-01' as col) t2 right semi join lineitem_partition t1 on t1.L_SHIPDATE = t2.col";
         String plan = getFragmentPlan(sql);
-        PlanTestBase.assertContains(plan, "  5:HASH JOIN\n" +
-                "  |  join op: LEFT SEMI JOIN (BROADCAST)\n" +
+        PlanTestBase.assertContains(plan, "  4:NESTLOOP JOIN\n" +
+                "  |  join op: LEFT SEMI JOIN\n" +
                 "  |  colocate: false, reason: \n" +
-                "  |  equal join conjunct: 20: cast = 21: cast");
+                "  |  other join predicates: 13: L_SHIPDATE = '2000-01-01'");
     }
 
     @Test

@@ -28,9 +28,6 @@ import com.starrocks.sql.optimizer.operator.scalar.ColumnRefOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ScalarOperator;
 import com.starrocks.sql.optimizer.rewrite.ReplaceColumnRefRewriter;
 import com.starrocks.sql.optimizer.rewrite.ScalarOperatorRewriter;
-import com.starrocks.sql.optimizer.rewrite.scalar.FoldConstantsRule;
-import com.starrocks.sql.optimizer.rewrite.scalar.NormalizePredicateRule;
-import com.starrocks.sql.optimizer.rewrite.scalar.ScalarOperatorRewriteRule;
 import com.starrocks.sql.optimizer.rule.RuleType;
 
 import java.util.List;
@@ -38,9 +35,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 public class MergeTwoProjectRule extends TransformationRule {
-    private static final List<ScalarOperatorRewriteRule> CONSTANT_REPLACEMENT_REWRITE_RULES = Lists.newArrayList(
-            new NormalizePredicateRule(),
-            new FoldConstantsRule());
     public MergeTwoProjectRule() {
         super(RuleType.TF_MERGE_TWO_PROJECT, Pattern.create(OperatorType.LOGICAL_PROJECT)
                 .addChildren(Pattern.create(OperatorType.LOGICAL_PROJECT, OperatorType.PATTERN_LEAF)));
@@ -66,11 +60,9 @@ public class MergeTwoProjectRule extends TransformationRule {
             ScalarOperator result = rewriter.rewrite(entry.getValue());
             boolean mayIntroduceConstant = !result.isConstant() && !constantReplacementColumns.isEmpty() &&
                     entry.getValue().getUsedColumns().containsAny(constantReplacementColumns);
-            if (result.isConstant()) {
-                // better to rewrite all expression, but it's unnecessary
+            if (result.isConstant() || mayIntroduceConstant) {
+                // Substitution can make a branch irrelevant even when it still references a column.
                 result = scalarRewriter.rewrite(result, ScalarOperatorRewriter.DEFAULT_REWRITE_RULES);
-            } else if (mayIntroduceConstant) {
-                result = scalarRewriter.rewrite(result, CONSTANT_REPLACEMENT_REWRITE_RULES);
             }
             resultMap.put(entry.getKey(), result);
         }

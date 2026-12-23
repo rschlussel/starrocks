@@ -135,6 +135,7 @@ import com.starrocks.sql.optimizer.rule.tree.RemoveUselessScanOutputPropertyRule
 import com.starrocks.sql.optimizer.rule.tree.RewriteDistinctAggregateRule;
 import com.starrocks.sql.optimizer.rule.tree.SemiJoinDeduplicateRule;
 import com.starrocks.sql.optimizer.rule.tree.SimplifyCaseWhenPredicateRule;
+import com.starrocks.sql.optimizer.rule.tree.SimplifyScalarExpressionsRule;
 import com.starrocks.sql.optimizer.rule.tree.SkewShuffleJoinEliminationRule;
 import com.starrocks.sql.optimizer.rule.tree.SubfieldExprNoCopyRule;
 import com.starrocks.sql.optimizer.rule.tree.VariantPathRewriteRule;
@@ -627,6 +628,7 @@ public class QueryOptimizer extends Optimizer {
         scheduler.rewriteOnce(tree, rootTaskContext, SchemaTableEvaluateRule.getInstance());
 
         scheduler.rewriteIterative(tree, rootTaskContext, new MergeTwoProjectRule());
+        tree = new SimplifyScalarExpressionsRule().rewrite(tree, rootTaskContext);
         scheduler.rewriteOnce(tree, rootTaskContext, RuleSet.ELIMINATE_OP_WITH_CONSTANT_RULES);
         scheduler.rewriteOnce(tree, rootTaskContext, new PushDownPredicateRankingWindowRule());
 
@@ -769,6 +771,7 @@ public class QueryOptimizer extends Optimizer {
         scheduler.rewriteIterative(tree, rootTaskContext, new MergeTwoProjectRule());
         scheduler.rewriteOnce(tree, rootTaskContext, RuleSet.META_SCAN_REWRITE_RULES);
         scheduler.rewriteIterative(tree, rootTaskContext, new MergeTwoProjectRule());
+        tree = new SimplifyScalarExpressionsRule().rewrite(tree, rootTaskContext);
         scheduler.rewriteOnce(tree, rootTaskContext, new PartitionColumnValueOnlyOnScanRule());
         // before MergeProjectWithChildRule, after INLINE_CTE and MergeApplyWithTableFunction
         scheduler.rewriteIterative(tree, rootTaskContext, RewriteUnnestBitmapRule.getInstance());
@@ -812,6 +815,7 @@ public class QueryOptimizer extends Optimizer {
         }
 
         tree = SimplifyCaseWhenPredicateRule.INSTANCE.rewrite(tree, rootTaskContext);
+        tree = new SimplifyScalarExpressionsRule().rewrite(tree, rootTaskContext);
         deriveLogicalProperty(tree);
 
         // TODO(packy92)
@@ -1010,6 +1014,7 @@ public class QueryOptimizer extends Optimizer {
         scheduler.rewriteIterative(tree, rootTaskContext, new MergeProjectWithChildRule(false));
         deriveLogicalProperty(tree);
         DistinctAggregationOverWindowRule rule = new DistinctAggregationOverWindowRule();
+        tree = new SimplifyScalarExpressionsRule().rewrite(tree, rootTaskContext);
         tree = rule.rewrite(tree, rootTaskContext);
         deriveLogicalProperty(tree);
         tree = new SeparateProjectRule().rewrite(tree, rootTaskContext);

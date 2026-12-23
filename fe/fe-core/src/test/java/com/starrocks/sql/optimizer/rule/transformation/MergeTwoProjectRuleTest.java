@@ -15,6 +15,8 @@
 package com.starrocks.sql.optimizer.rule.transformation;
 
 import com.google.common.collect.Maps;
+import com.starrocks.catalog.Function;
+import com.starrocks.catalog.FunctionName;
 import com.starrocks.sql.ast.expression.BinaryType;
 import com.starrocks.sql.optimizer.OptExpression;
 import com.starrocks.sql.optimizer.OptimizerFactory;
@@ -23,12 +25,14 @@ import com.starrocks.sql.optimizer.operator.OperatorType;
 import com.starrocks.sql.optimizer.operator.logical.LogicalProjectOperator;
 import com.starrocks.sql.optimizer.operator.scalar.BinaryPredicateOperator;
 import com.starrocks.sql.optimizer.operator.scalar.CallOperator;
+import com.starrocks.sql.optimizer.operator.scalar.CaseWhenOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ColumnRefOperator;
 import com.starrocks.sql.optimizer.operator.scalar.CompoundPredicateOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ConstantOperator;
 import com.starrocks.sql.optimizer.operator.scalar.ScalarOperator;
 import com.starrocks.type.BooleanType;
 import com.starrocks.type.IntegerType;
+import com.starrocks.type.Type;
 import com.starrocks.type.VarcharType;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +44,49 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class MergeTwoProjectRuleTest {
+
+    @Test
+    public void testSimplifyBranchesAfterConstantReplacement() {
+        ColumnRefOperator flag = new ColumnRefOperator(1, BooleanType.BOOLEAN, "flag", true);
+        ColumnRefOperator value = new ColumnRefOperator(2, IntegerType.INT, "value", true);
+        ColumnRefOperator constant = new ColumnRefOperator(3, IntegerType.INT, "constant", true);
+        ColumnRefOperator output = new ColumnRefOperator(4, IntegerType.INT, "output", true);
+        Function ifFunction = new Function(new FunctionName("if"),
+                new Type[] {BooleanType.BOOLEAN, IntegerType.INT, IntegerType.INT}, IntegerType.INT, false);
+        Function ifNullFunction = new Function(new FunctionName("ifnull"),
+                new Type[] {IntegerType.INT, IntegerType.INT}, IntegerType.INT, false);
+        List<ScalarOperator> expressions = List.of(
+                new CallOperator("if", IntegerType.INT, List.of(flag, constant, value), ifFunction),
+                new CallOperator("ifnull", IntegerType.INT, List.of(constant, value), ifNullFunction),
+                new CaseWhenOperator(IntegerType.INT, null, value, List.of(flag, constant)));
+        for (ScalarOperator expression : expressions) {
+            LogicalProjectOperator bottom = new LogicalProjectOperator(Map.of(
+                    flag, ConstantOperator.TRUE, constant, ConstantOperator.createInt(7), value, value));
+            OptExpression input = OptExpression.create(new LogicalProjectOperator(Map.of(output, expression)),
+                    OptExpression.create(bottom));
+            LogicalProjectOperator result = new MergeTwoProjectRule().transform(input,
+                    OptimizerFactory.mockContext(new ColumnRefFactory())).get(0).getOp().cast();
+            assertEquals(ConstantOperator.createInt(7), result.getColumnRefMap().get(output));
+        }
+    }
+
+    @Test
+    public void testSimplifyBooleanAfterConstantReplacement() {
+        ColumnRefOperator flag = new ColumnRefOperator(1, BooleanType.BOOLEAN, "flag", true);
+        ColumnRefOperator value = new ColumnRefOperator(2, BooleanType.BOOLEAN, "value", true);
+        ColumnRefOperator output = new ColumnRefOperator(3, BooleanType.BOOLEAN, "output", true);
+        for (boolean and : List.of(true, false)) {
+            ConstantOperator constant = ConstantOperator.createBoolean(!and);
+            LogicalProjectOperator bottom = new LogicalProjectOperator(Map.of(flag, constant, value, value));
+            ScalarOperator expression = new CompoundPredicateOperator(and ?
+                    CompoundPredicateOperator.CompoundType.AND : CompoundPredicateOperator.CompoundType.OR, flag, value);
+            OptExpression input = OptExpression.create(new LogicalProjectOperator(Map.of(output, expression)),
+                    OptExpression.create(bottom));
+            LogicalProjectOperator result = new MergeTwoProjectRule().transform(input,
+                    OptimizerFactory.mockContext(new ColumnRefFactory())).get(0).getOp().cast();
+            assertEquals(constant, result.getColumnRefMap().get(output));
+        }
+    }
 
     @Test
     public void testMergeAndLimit() {
