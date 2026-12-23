@@ -78,6 +78,7 @@ import com.starrocks.sql.optimizer.rule.transformation.CollectCTEProduceRule;
 import com.starrocks.sql.optimizer.rule.transformation.CombinationRule;
 import com.starrocks.sql.optimizer.rule.transformation.DeferProjectAfterTopNRule;
 import com.starrocks.sql.optimizer.rule.transformation.DistributionPruneRule;
+import com.starrocks.sql.optimizer.rule.transformation.EliminateConstantKeysAfterMvRule;
 import com.starrocks.sql.optimizer.rule.transformation.EliminateGroupByConstantRule;
 import com.starrocks.sql.optimizer.rule.transformation.EliminateJoinWithConstantRule;
 import com.starrocks.sql.optimizer.rule.transformation.EliminateLimitZeroRule;
@@ -466,6 +467,10 @@ public class RuleSet {
 
     public RuleSet() {
         // Add common transform rule
+        transformRules.add(new EliminateConstantKeysAfterMvRule());
+        transformRules.add(new EliminateConstantKeysAfterMvRule(true));
+        transformRules.add(new EliminateConstantKeysAfterMvRule(false, true));
+        transformRules.add(new EliminateConstantKeysAfterMvRule(true, true));
         transformRules.add(SplitMultiPhaseAggRule.getInstance());
         transformRules.add(SplitTwoPhaseAggRule.getInstance());
         transformRules.add(GroupByCountDistinctDataSkewEliminateRule.getInstance());

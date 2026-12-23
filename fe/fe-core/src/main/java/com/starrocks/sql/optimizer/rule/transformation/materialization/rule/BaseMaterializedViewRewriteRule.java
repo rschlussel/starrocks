@@ -41,7 +41,7 @@ import com.starrocks.sql.optimizer.rule.transformation.materialization.Materiali
 import com.starrocks.sql.optimizer.rule.transformation.materialization.MvUtils;
 import com.starrocks.sql.optimizer.rule.transformation.materialization.PredicateSplit;
 import com.starrocks.sql.optimizer.rule.transformation.materialization.compensation.MVCompensation;
-import com.starrocks.sql.optimizer.rule.tree.SimplifyScalarExpressionsRule;
+import com.starrocks.sql.optimizer.rule.tree.EliminateConstantKeysRule;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 
@@ -246,7 +246,7 @@ public abstract class BaseMaterializedViewRewriteRule extends TransformationRule
 
             // NOTE: derive logical property is necessary for statistics calculation.
             // Memo MV rewrites can map different query references to the same expression.
-            candidate = new SimplifyScalarExpressionsRule().rewrite(candidate, context.getTaskContext());
+            candidate = new EliminateConstantKeysRule(false).rewrite(candidate, context.getTaskContext());
             deriveLogicalProperty(candidate);
 
             results.add(candidate);

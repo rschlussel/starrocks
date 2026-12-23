@@ -174,17 +174,10 @@ class OrderByTest extends PlanTestBase {
                 "  |  group by: \n" +
                 "  |  limit: 10");
 
-        // TODO opt this case
         sql = "select * from (select max(v5) from t1) tmp order by \"\" > null limit 10;";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "  3:TOP-N\n" +
-                "  |  order by: <slot 5> 5: expr ASC\n" +
-                "  |  offset: 0\n" +
-                "  |  limit: 10\n" +
-                "  |  \n" +
-                "  2:Project\n" +
-                "  |  <slot 4> : 4: max\n" +
-                "  |  <slot 5> : NULL");
+        assertNotContains(plan, ":TOP-N", ":SORT");
+        assertContains(plan, "limit: 10");
     }
 
     @Test
@@ -558,7 +551,7 @@ class OrderByTest extends PlanTestBase {
         // order by null case
         sql = "select * from test_all_type_not_null order by null + 1 limit 1";
         plan = getVerboseExplain(sql);
-        assertContains(plan, "runtime filters");
+        assertNotContains(plan, "runtime filters", ":TOP-N", ":SORT");
     }
 
     @Test

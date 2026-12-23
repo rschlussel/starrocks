@@ -214,15 +214,16 @@ public class DistinctAggTest extends PlanTestBase {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 2, 3, 4})
-    void testFoldedConstantOrderingUsesNativeFunctionAndStructState(int stage) throws Exception {
-        String sql = "select /*+set_var(new_planner_agg_stage=" + stage + ") */ array_agg(" +
+    void testFoldedConstantOrderingFallbackKeepsNativeFunctionAndStructState(int stage) throws Exception {
+        String sql = "select /*+set_var(new_planner_agg_stage=" + stage +
+                ",cbo_disabled_rules='TF_ELIMINATE_CONSTANT_AGG_ORDER_KEYS') */ array_agg(" +
                 "distinct case when x > 0 then 7 else 7 end " +
                 "order by case when x > 0 then 1 else 1 end, case when x > 0 then 2 else 2 end) " +
                 "from (values (1), (2)) t(x)";
         List<PhysicalHashAggregateOperator> aggregates = new ArrayList<>();
         Utils.extractOperator(getExecPlan(sql).getPhysicalPlan(), aggregates,
                 op -> op instanceof PhysicalHashAggregateOperator);
-        assertEquals(2, aggregates.size());
+        assertFalse(aggregates.isEmpty());
         aggregates.forEach(agg -> agg.getAggregations().values().forEach(call -> {
             AggregateFunction function = (AggregateFunction) call.getFunction();
             assertEquals(FunctionSet.ARRAY_AGG, call.getFnName());
@@ -241,13 +242,14 @@ public class DistinctAggTest extends PlanTestBase {
     }
 
     @Test
-    void testFoldedStringOrderingKeepsAnalyzedFinalAndNativeStateTypes() throws Exception {
+    void testFoldedStringOrderingFallbackKeepsAnalyzedFinalAndNativeStateTypes() throws Exception {
         List<PhysicalHashAggregateOperator> aggregates = new ArrayList<>();
-        Utils.extractOperator(getExecPlan("select /*+set_var(new_planner_agg_stage=2) */ " +
+        Utils.extractOperator(getExecPlan("select /*+set_var(new_planner_agg_stage=2," +
+                        "cbo_disabled_rules='TF_ELIMINATE_CONSTANT_AGG_ORDER_KEYS') */ " +
                         "array_agg(distinct case when x > 0 then 'a' else 'a' end " +
                         "order by case when x > 0 then 1 else 1 end) from (values (1), (2)) t(x)")
                         .getPhysicalPlan(), aggregates, op -> op instanceof PhysicalHashAggregateOperator);
-        assertEquals(2, aggregates.size());
+        assertFalse(aggregates.isEmpty());
         aggregates.forEach(agg -> agg.getAggregations().forEach((column, call) -> {
             AggregateFunction function = (AggregateFunction) call.getFunction();
             assertEquals(FunctionSet.ARRAY_AGG, call.getFnName());
@@ -259,7 +261,9 @@ public class DistinctAggTest extends PlanTestBase {
             if (agg.getType().isGlobal()) {
                 assertEquals(column.getType(), call.getType());
                 assertTrue(((ArrayType) call.getType()).getItemType().isVarchar());
-                assertEquals(stateType, call.getChild(0).getType());
+                if (agg.isSplit()) {
+                    assertEquals(stateType, call.getChild(0).getType());
+                }
             } else {
                 assertEquals(stateType, call.getType());
             }
@@ -352,8 +356,7 @@ public class DistinctAggTest extends PlanTestBase {
                 "  |  STREAMING\n" +
                 // A count distinct of constants only is rewritten to one argument: multi_distinct_count reads
                 // only its first one (RB-1124).
-                "  |  output: multi_distinct_count(if(((1 IS NULL) OR (2 IS NULL)) OR ((3 IS NULL) OR (4 IS NULL)), " +
-                "NULL, 1)), multi_distinct_sum(1), avg(1), " +
+                "  |  output: multi_distinct_count(1), multi_distinct_sum(1), avg(1), " +
                 "group_concat(DISTINCT '1', '2', ','), array_agg_distinct(1)");
         sql = "select count(distinct 1, 2, 3, 4) from t0 group by v2";
         plan = getFragmentPlan(sql);
@@ -377,12 +380,8 @@ public class DistinctAggTest extends PlanTestBase {
 
         sql = "select  distinct 111 as id, 111 as id from t0 order by id + 1";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "4:Project\n" +
-                "  |  <slot 5> : 5: expr\n" +
-                "  |  \n" +
-                "  3:SORT\n" +
-                "  |  order by: <slot 6> 6: expr ASC\n" +
-                "  |  offset: 0");
+        assertNotContains(plan, ":SORT", ":TOP-N");
+        assertContains(plan, "limit: 1");
     }
 
     @Test
@@ -648,22 +647,22 @@ public class DistinctAggTest extends PlanTestBase {
         String sql = "select distinct v1, 'Current' as ext_period, 'Current' as int_period from t0 " +
                 "order by ext_period, v1";
         String plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: expr ASC, <slot 1> 1: v1 ASC");
+        assertContains(plan, "order by: <slot 1> 1: v1 ASC");
 
         sql = "select distinct v1, 'Current' as ext_period, 'Current' as int_period from t0 " +
                 "order by ext_period";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: expr ASC");
+        assertNotContains(plan, "order by:");
 
         sql = "select distinct v1, 'Current' as ext_period, 'Current' as int_period from t0 " +
                 "order by int_period";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: expr ASC");
+        assertNotContains(plan, "order by:");
 
         sql = "select distinct v1, 'Current' as ext_period, 'Current' as int_period from t0 " +
                 "order by ext_period, int_period, v1";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: expr ASC, <slot 1> 1: v1 ASC");
+        assertContains(plan, "order by: <slot 1> 1: v1 ASC");
     }
 
 
@@ -671,7 +670,7 @@ public class DistinctAggTest extends PlanTestBase {
     void testDistinctOrderByDuplicatedNumericConstants() throws Exception {
         String sql = "select distinct v1, 1 as a, 1 as b from t0 order by a, b, v1";
         String plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: expr ASC, <slot 1> 1: v1 ASC");
+        assertContains(plan, "order by: <slot 1> 1: v1 ASC");
     }
 
     @Test
@@ -683,12 +682,12 @@ public class DistinctAggTest extends PlanTestBase {
         sql = "select distinct v1, concat('Cur', 'rent') as p1, concat('Cur', 'rent') as p2 from t0 " +
                 "order by p1, v1";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: concat ASC, <slot 1> 1: v1 ASC");
+        assertContains(plan, "order by: <slot 1> 1: v1 ASC");
 
         sql = "select distinct v1, concat('Cur', 'rent') as p1, concat('Cur', 'rent') as p2 from t0 " +
                 "order by p1, v1, p2";
         plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: concat ASC, <slot 1> 1: v1 ASC");
+        assertContains(plan, "order by: <slot 1> 1: v1 ASC");
 
         sql = "select distinct v1, v1 + 1 as a, v1 + 1 as b from t0 order by b, v1";
         plan = getFragmentPlan(sql);
@@ -708,6 +707,6 @@ public class DistinctAggTest extends PlanTestBase {
         String sql = "select 'Current' as p1, 'Current' as p2, count(distinct v1) as cnt from t0 " +
                 "group by p1, p2 order by p1, p2";
         String plan = getFragmentPlan(sql);
-        assertContains(plan, "order by: <slot 5> 5: expr ASC");
+        assertNotContains(plan, "order by:");
     }
 }

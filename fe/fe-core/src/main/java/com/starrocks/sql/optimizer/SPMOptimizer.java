@@ -43,9 +43,9 @@ import com.starrocks.sql.optimizer.rule.transformation.RewriteMultiDistinctRule;
 import com.starrocks.sql.optimizer.rule.transformation.SeparateProjectRule;
 import com.starrocks.sql.optimizer.rule.transformation.UnionToValuesRule;
 import com.starrocks.sql.optimizer.rule.transformation.pruner.CboTablePruneRule;
+import com.starrocks.sql.optimizer.rule.tree.EliminateConstantKeysRule;
 import com.starrocks.sql.optimizer.rule.tree.PushDownAggregateRule;
 import com.starrocks.sql.optimizer.rule.tree.PushDownDistinctAggregateRule;
-import com.starrocks.sql.optimizer.rule.tree.SimplifyScalarExpressionsRule;
 import com.starrocks.sql.optimizer.task.OptimizeGroupTask;
 import com.starrocks.sql.optimizer.task.TaskContext;
 import com.starrocks.sql.optimizer.task.TaskScheduler;
@@ -121,7 +121,7 @@ public class SPMOptimizer extends Optimizer {
         scheduler.rewriteIterative(tree, rootTaskContext, RuleSet.PUSH_DOWN_PREDICATE_RULES);
 
         scheduler.rewriteIterative(tree, rootTaskContext, new MergeTwoProjectRule());
-        tree = new SimplifyScalarExpressionsRule().rewrite(tree, rootTaskContext);
+        tree = new EliminateConstantKeysRule().rewrite(tree, rootTaskContext);
         scheduler.rewriteOnce(tree, rootTaskContext, RuleSet.ELIMINATE_OP_WITH_CONSTANT_RULES);
 
         scheduler.rewriteOnce(tree, rootTaskContext, new ConvertToEqualForNullRule());
@@ -199,7 +199,7 @@ public class SPMOptimizer extends Optimizer {
         scheduler.rewriteOnce(tree, rootTaskContext, new PushDownTopNBelowUnionRule());
 
         scheduler.rewriteOnce(tree, rootTaskContext, UnionToValuesRule.getInstance());
-        tree = new SimplifyScalarExpressionsRule().rewrite(tree, rootTaskContext);
+        tree = new EliminateConstantKeysRule(false).rewrite(tree, rootTaskContext);
         deriveLogicalProperty(tree);
 
         tree.getInputs().get(0).clearStatsAndInitOutputInfo();

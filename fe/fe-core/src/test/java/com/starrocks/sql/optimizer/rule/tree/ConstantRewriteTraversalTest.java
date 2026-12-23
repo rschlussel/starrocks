@@ -100,6 +100,11 @@ public class ConstantRewriteTraversalTest {
     }
 
     @Test
+    public void testKeyRewriteVisitsNestedAndWidePlansLinearly() {
+        assertLinearTraversal(root -> new EliminateConstantKeysRule().rewrite(root, null));
+    }
+
+    @Test
     public void testPartialMemoTreesAreLeftUntouched() {
         Group child = new Group(1);
         Group owner = new Group(2);
@@ -109,6 +114,7 @@ public class ConstantRewriteTraversalTest {
         OptExpression partial = new OptExpression(groupExpression, List.of());
         OptExpression root = OptExpression.create(new LogicalProjectOperator(Map.of(value, value)), partial);
         assertSame(root, new SimplifyScalarExpressionsRule().rewrite(root, null));
+        assertSame(root, new EliminateConstantKeysRule().rewrite(root, null));
         assertSame(groupExpression, partial.getGroupExpression());
         assertTrue(ConstantColumnRefCollector.collect(root).isEmpty());
         assertTrue(ConstantColumnRefCollector.mayGenerateNulls(root));
